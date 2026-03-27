@@ -125,13 +125,14 @@ export class AnmeldungenComponent {
   }
 
   private performSingleUpdate(groupId: number, anmeldung: AnmeldungenViewModel, fieldDef: GroupMemberFieldGroup): Promise<GroupMember> {
-    const value = anmeldung.familienpreis.gesamt;
-    const { id, name, sortKey } = fieldDef;
-    const fields = [...anmeldung.fields, { id, name, value, sortKey }];
-    const groupMemberStatus = MemberStatus.ACTIVE;
+    const keyName: string = String(fieldDef.id.valueOf());
+    const keyValue: string = String(anmeldung.familienpreis.gesamt.valueOf());
+    const fields =  {[keyName]:keyValue};
+    //const groupMemberStatus = MemberStatus.ACTIVE;
 
     return firstValueFrom(
-      this.churchToolsService.updateGroupMember(groupId, anmeldung.personId, { fields, groupMemberStatus })
+      //this.churchToolsService.updateGroupMember(groupId, anmeldung.personId, { fields, groupMemberStatus })
+      this.churchToolsService.updateGroupMember(groupId, anmeldung.personId, { fields } as any)
     );
   }
 
