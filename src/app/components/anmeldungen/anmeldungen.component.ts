@@ -3,7 +3,7 @@ import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { NgxDatatableModule } from '@siemens/ngx-datatable';
-import { addYears, interval, isAfter, isValid, isWithinInterval, parseISO, startOfYear } from 'date-fns';
+import { addYears, format, interval, isAfter, isValid, isWithinInterval, parseISO, startOfYear } from 'date-fns';
 import { debounceTime, distinctUntilChanged, filter, firstValueFrom, map, switchMap, tap } from 'rxjs';
 import { MemberStatus } from '../../../utils/ct-enums';
 import { GroupMember, GroupMemberFieldGroup } from '../../../utils/ct-types';
@@ -18,6 +18,17 @@ interface Familienpreis {
   invalid: boolean;
   anzahlFamilienmitglieder: number;
   gesamt: number;
+}
+
+interface FamilienlisteEintrag {
+  vorname: string;
+  nachname: string;
+  geburtstag: string;
+  familienzugehoerigkeit: string;
+  wunsch: string;
+  besonderheiten: string;
+  anmeldebemerkung: string;
+  status: string;
 }
 
 type AnmeldungenViewModel = GroupMember & { familienpreis: Familienpreis };
@@ -40,8 +51,12 @@ export class AnmeldungenComponent {
 
   readonly $groupTypes = toSignal(this.churchToolsService.getGroupTypes());
   readonly $jahre = toSignal(this.churchToolsService.getJahre());
-
-  private readonly $selectedWeek = toSignal(this.formGroup.controls.selectedWeek.valueChanges);
+  readonly $selectedYear = toSignal(this.formGroup.controls.selectedYear.valueChanges, {
+    initialValue: this.formGroup.controls.selectedYear.value,
+  });
+  readonly $selectedWeek = toSignal(this.formGroup.controls.selectedWeek.valueChanges, {
+    initialValue: this.formGroup.controls.selectedWeek.value,
+  });
 
   private readonly solawochen$ = this.formGroup.controls.selectedYear.valueChanges.pipe(
     distinctUntilChanged(),
@@ -61,6 +76,7 @@ export class AnmeldungenComponent {
   readonly $anmeldungen = signal<AnmeldungenViewModel[]>([]);
   readonly $errorIds = signal<number[]>([]);
   readonly $progress = signal<number>(0);
+  readonly $csvOutput = signal('');
   readonly $solawochen = toSignal(this.solawochen$);
 
   private readonly $priceRefDate = computed<Date>(() => {
@@ -170,5 +186,119 @@ export class AnmeldungenComponent {
     } finally {
       setTimeout(() => this.$progress.set(0), 500);
     }
+  }
+
+  private formatBirthday(value: unknown): string {
+    if (value == null) return '';
+    const date = parseISO(String(value));
+    return isValid(date) ? format(date, 'dd.MM.yyyy') : String(value);
+  }
+
+  private getMemberFieldValue(member: GroupMember, matcher: RegExp): string {
+    const field = member.fields.find(f => matcher.test(String(f.name)));
+    return field ? String(field.value ?? '').trim() : '';
+  }
+
+  private parseFamilyMemberFieldGroups(member: GroupMember): Array<{ firstName: string; lastName: string; birthday: string }> {
+    const groups: Record<string, { firstName?: string; lastName?: string; birthday?: string }> = {};
+
+    for (const field of member.fields) {
+      const fieldName = String(field.name ?? '').trim();
+      const value = String(field.value ?? '').trim();
+      let index: string | undefined;
+      let label: string | undefined;
+
+      const forwardMatch = fieldName.match(/Familienmitglied\s*(\d+).*?(Vorname|Nachname|Geburtstag|Geburtsdatum)/i);
+      if (forwardMatch) {
+        index = forwardMatch[1];
+        label = forwardMatch[2];
+      } else {
+        const backwardMatch = fieldName.match(/^(Vorname|Nachname|Geburtstag|Geburtsdatum).*Familienmitglied\s*(\d+)/i);
+        if (backwardMatch) {
+          index = backwardMatch[2];
+          label = backwardMatch[1];
+        }
+      }
+
+      if (!index || !label) continue;
+      const group = groups[index] ??= {};
+
+      if (/Vorname/i.test(label)) group.firstName = value;
+      else if (/Nachname/i.test(label)) group.lastName = value;
+      else if (/Geburtstag|Geburtsdatum/i.test(label)) group.birthday = this.formatBirthday(value);
+    }
+
+    return Object.values(groups)
+      .filter(item => item.firstName || item.lastName || item.birthday)
+      .map(item => ({
+        firstName: item.firstName ?? '',
+        lastName: item.lastName ?? '',
+        birthday: item.birthday ?? '',
+      }));
+  }
+
+  private createCsvRows(): FamilienlisteEintrag[] {
+    const rows: FamilienlisteEintrag[] = [];
+
+    for (const member of this.$anmeldungen()) {
+      const firstName = String(member.person.domainAttributes?.firstName ?? '');
+      const lastName = String(member.person.domainAttributes?.lastName ?? '');
+      const familyHead = `${firstName} ${lastName}`.trim();
+      const birthday = this.formatBirthday(member.personFields?.birthday);
+      const wish = this.getMemberFieldValue(member, /wunsch|wünsche|wunsch.*$/i);
+      const special = this.getMemberFieldValue(member, /besondere|besonderheiten|special/i);
+      const registrationComment = this.getMemberFieldValue(member, /anmeldebemerkung|bemerkung zur woche/i);
+      const status = String(member.groupMemberStatus ?? '');
+
+      rows.push({
+        vorname: firstName,
+        nachname: lastName,
+        geburtstag: birthday,
+        familienzugehoerigkeit: familyHead,
+        wunsch: wish,
+        besonderheiten: special,
+        anmeldebemerkung: registrationComment,
+        status,
+      });
+
+      for (const extra of this.parseFamilyMemberFieldGroups(member)) {
+        rows.push({
+          vorname: extra.firstName,
+          nachname: extra.lastName,
+          geburtstag: extra.birthday,
+          familienzugehoerigkeit: familyHead,
+          wunsch: wish,
+          besonderheiten: special,
+          anmeldebemerkung: registrationComment,
+          status,
+        });
+      }
+    }
+
+    return rows;
+  }
+
+  private createCsvText(entries: FamilienlisteEintrag[]): string {
+    const header = ['Vorname', 'Nachname', 'Geburtsdatum', 'Familienzugehörigkeit', 'Wunsch', 'Besonderheiten', 'Anmeldebemerkung', 'Status'];
+    const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+
+    return [
+      header.join(';'),
+      ...entries.map(entry => [
+        escapeCell(entry.vorname),
+        escapeCell(entry.nachname),
+        escapeCell(entry.geburtstag),
+        escapeCell(entry.familienzugehoerigkeit),
+        escapeCell(entry.wunsch),
+        escapeCell(entry.besonderheiten),
+        escapeCell(entry.anmeldebemerkung),
+        escapeCell(entry.status),
+      ].join(';'))
+    ].join('\n');
+  }
+
+  generateFamilienlisten() {
+    const entries = this.createCsvRows();
+    this.$csvOutput.set(this.createCsvText(entries));
   }
 }
