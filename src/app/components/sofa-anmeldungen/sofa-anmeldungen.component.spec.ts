@@ -171,5 +171,18 @@ describe('SofaAnmeldungenComponent', () => {
       expect(payloads[1].member.id).toBe(3);
       expect(payloads[1].updates).toEqual([{ fieldName: 'familienpreis', value: 160 }]);
     });
+
+    it('should mark an existing Familienpreis as abweichend when it differs from the calculated one', () => {
+      spectator.setInput('priceRefDate', new Date('2024-07-01T00:00:00Z'));
+
+      spectator.setInput('anmeldungen', [
+        createMockMember(1, MemberStatus.REQUESTED, '2015-01-01', [{ name: 'Familienpreis', value: '100' }]),
+        createMockMember(2, MemberStatus.REQUESTED, '2015-01-01', [{ name: 'Familienpreis', value: '160' }])
+      ]);
+      spectator.component.ngOnChanges();
+
+      expect(spectator.component.$internalData()[0].familienpreisAbweichend).toBe(true);
+      expect(spectator.component.$internalData()[1].familienpreisAbweichend).toBe(false);
+    });
   });
 });

@@ -1,8 +1,8 @@
-import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { DatePipe, NgTemplateOutlet, PercentPipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NgxDatatableModule } from '@siemens/ngx-datatable';
-import { parseISO, startOfYear } from 'date-fns';
+import { format, isValid, parseISO, startOfYear } from 'date-fns';
 import { Subject, distinctUntilChanged, firstValueFrom, switchMap } from 'rxjs';
 import { GroupMember } from '../../../utils/ct-types';
 import { ChurchtoolsService } from '../../services/churchtools.service';
@@ -15,11 +15,23 @@ export interface MemberUpdatePayload {
   updates: { fieldName: string; value: any }[];
 }
 
+interface FamilienlisteEintrag {
+  vorname: string;
+  nachname: string;
+  geburtstag: string;
+  familienzugehoerigkeit: string;
+  wunsch: string;
+  besonderheiten: string;
+  anmeldebemerkung: string;
+  status: string;
+}
+
 @Component({
   selector: 'app-anmeldungen',
   standalone: true,
   imports: [
     DatePipe,
+    PercentPipe,
     NgTemplateOutlet,
     NgxDatatableModule,
     SofaAnmeldungenComponent,
@@ -35,6 +47,7 @@ export class AnmeldungenComponent {
   readonly $jahre = toSignal(this.churchToolsService.getJahre());
   readonly $selectedWeek = signal<number | null>(null);
   readonly $updateProgress = signal<number>(0);
+  readonly $errorIds = signal<number[]>([]);
 
   private readonly yearSelectedSubject = new Subject<number>();
   private readonly weekSelectedSubject = new Subject<number>();
@@ -51,6 +64,13 @@ export class AnmeldungenComponent {
 
   readonly $anmeldungen = signal<GroupMember[]>([]);
   readonly $solawochen = toSignal(this.solawochen$);
+  readonly $csvOutput = signal<string>('');
+
+  readonly $isSofaWeek = computed(() => {
+    const solawoche = this.$solawochen()?.find(s => s.id === this.$selectedWeek());
+    const name = String(solawoche?.name ?? '').trim().toLowerCase();
+    return name.startsWith('sofa');
+  });
 
   readonly $priceRefDate = computed<Date>(() => {
     const solawoche = this.$solawochen()?.find(s => s.id === this.$selectedWeek());
@@ -63,6 +83,7 @@ export class AnmeldungenComponent {
   constructor() {
     this.anmeldungen$.pipe(takeUntilDestroyed()).subscribe((data) => {
       this.$anmeldungen.set(data);
+      this.$errorIds.set([]);
     });
   }
 
@@ -87,20 +108,35 @@ export class AnmeldungenComponent {
     try {
       this.$updateProgress.set(0.01);
 
+      const groupFields = await firstValueFrom(
+        this.churchToolsService.getGroupMemberFields(groupId)
+      );
+
       for (const [index, item] of payloads.entries()) {
         try {
           // ChurchTools API erwartet für individuelle Felder die Feld-ID als Key
           const ctFieldsToUpdate: Record<string, any> = {};
 
           for (const u of item.updates) {
-            const existingField = item.member.fields.find(f => f.name === u.fieldName || f.name.toLowerCase() === u.fieldName.toLowerCase());
-            if (existingField) {
-              const normalizedExisting = existingField?.value == null ? '' : String(existingField.value);
-              const normalizedNew = u.value == null ? '' : String(u.value);
+            const existingField = item.member.fields.find(f =>
+              f.name === u.fieldName || f.name.toLowerCase() === u.fieldName.toLowerCase()
+            );
 
-              // Nur in den PATCH-Request aufnehmen, wenn sich der Wert wirklich geändert hat
-              if (normalizedExisting !== normalizedNew) {
-                ctFieldsToUpdate[existingField.id] = u.value;
+            const familienpreisField = u.fieldName.toLowerCase() === 'familienpreis'
+              ? groupFields.find(field =>
+                  field.referenceName?.toLowerCase() === 'familienpreis' ||
+                  field.name.toLowerCase() === 'familienpreis'
+                )
+              : undefined;
+
+            const targetFieldId = familienpreisField?.id ?? existingField?.id;
+
+            if (targetFieldId != null) {
+              const normalizedExisting = existingField?.value == null ? '' : String(existingField.value).trim();
+              const normalizedNew = u.value == null ? '' : String(u.value).trim();
+
+              if (normalizedExisting === '' || Number(normalizedExisting) !== Number(normalizedNew)) {
+                ctFieldsToUpdate[targetFieldId] = u.value;
               }
             } else {
               console.warn(`Feld '${u.fieldName}' wurde beim Teilnehmer nicht gefunden und übersprungen.`);
@@ -123,9 +159,21 @@ export class AnmeldungenComponent {
           const originalMember = this.$anmeldungen().find(m => m.id === item.member.id);
           if (originalMember) {
             originalMember.fields = updatedMember.fields;
+
+            const sofaPriceField = originalMember.fields.find(f =>
+              f.name.toLowerCase() === 'familienpreis'
+            );
+
+            const payloadUpdate = item.updates.find(u => u.fieldName.toLowerCase() === 'familienpreis');
+            if (sofaPriceField && payloadUpdate) {
+              sofaPriceField.value = payloadUpdate.value;
+            }
           }
         } catch (err) {
           console.error(`Fehler ID ${item.member.id}`, err);
+          this.$errorIds.update(ids =>
+            ids.includes(item.member.id) ? ids : [...ids, item.member.id]
+          );
         }
 
         this.$updateProgress.set((index + 1) / payloads.length);
@@ -137,5 +185,119 @@ export class AnmeldungenComponent {
     } finally {
       setTimeout(() => this.$updateProgress.set(0), 500);
     }
+  }
+
+  private formatBirthday(value: unknown): string {
+    if (value == null) return '';
+    const date = parseISO(String(value));
+    return isValid(date) ? format(date, 'dd.MM.yyyy') : String(value);
+  }
+
+  private getMemberFieldValue(member: GroupMember, matcher: RegExp): string {
+    const field = member.fields.find(f => matcher.test(String(f.name)));
+    return field ? String(field.value ?? '').trim() : '';
+  }
+
+  private parseFamilyMemberFieldGroups(member: GroupMember): Array<{ firstName: string; lastName: string; birthday: string }> {
+    const groups: Record<string, { firstName?: string; lastName?: string; birthday?: string }> = {};
+
+    for (const field of member.fields) {
+      const fieldName = String(field.name ?? '').trim();
+      const value = String(field.value ?? '').trim();
+      let index: string | undefined;
+      let label: string | undefined;
+
+      const forwardMatch = fieldName.match(/Familienmitglied\s*(\d+).*?(Vorname|Nachname|Geburtstag|Geburtsdatum)/i);
+      if (forwardMatch) {
+        index = forwardMatch[1];
+        label = forwardMatch[2];
+      } else {
+        const backwardMatch = fieldName.match(/^(Vorname|Nachname|Geburtstag|Geburtsdatum).*Familienmitglied\s*(\d+)/i);
+        if (backwardMatch) {
+          index = backwardMatch[2];
+          label = backwardMatch[1];
+        }
+      }
+
+      if (!index || !label) continue;
+      const group = groups[index] ??= {};
+
+      if (/Vorname/i.test(label)) group.firstName = value;
+      else if (/Nachname/i.test(label)) group.lastName = value;
+      else if (/Geburtstag|Geburtsdatum/i.test(label)) group.birthday = this.formatBirthday(value);
+    }
+
+    return Object.values(groups)
+      .filter(item => item.firstName || item.lastName || item.birthday)
+      .map(item => ({
+        firstName: item.firstName ?? '',
+        lastName: item.lastName ?? '',
+        birthday: item.birthday ?? '',
+      }));
+  }
+
+  private createCsvRows(): FamilienlisteEintrag[] {
+    const rows: FamilienlisteEintrag[] = [];
+
+    for (const member of this.$anmeldungen()) {
+      const firstName = String(member.person.domainAttributes?.firstName ?? '');
+      const lastName = String(member.person.domainAttributes?.lastName ?? '');
+      const familyHead = `${firstName} ${lastName}`.trim();
+      const birthday = this.formatBirthday(member.personFields?.birthday);
+      const wish = this.getMemberFieldValue(member, /wunsch|wünsche|wunsch.*$/i);
+      const special = this.getMemberFieldValue(member, /besondere|besonderheiten|special/i);
+      const registrationComment = this.getMemberFieldValue(member, /anmeldebemerkung|bemerkung zur woche/i);
+      const status = String(member.groupMemberStatus ?? '');
+
+      rows.push({
+        vorname: firstName,
+        nachname: lastName,
+        geburtstag: birthday,
+        familienzugehoerigkeit: familyHead,
+        wunsch: wish,
+        besonderheiten: special,
+        anmeldebemerkung: registrationComment,
+        status,
+      });
+
+      for (const extra of this.parseFamilyMemberFieldGroups(member)) {
+        rows.push({
+          vorname: extra.firstName,
+          nachname: extra.lastName,
+          geburtstag: extra.birthday,
+          familienzugehoerigkeit: familyHead,
+          wunsch: wish,
+          besonderheiten: special,
+          anmeldebemerkung: registrationComment,
+          status,
+        });
+      }
+    }
+
+    return rows;
+  }
+
+  private createCsvText(entries: FamilienlisteEintrag[]): string {
+    const header = ['Vorname', 'Nachname', 'Geburtsdatum', 'Familienzugehörigkeit', 'Wunsch', 'Besonderheiten', 'Anmeldebemerkung', 'Status'];
+    const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+
+    return [
+      header.join(';'),
+      ...entries.map(entry => [
+        escapeCell(entry.vorname),
+        escapeCell(entry.nachname),
+        escapeCell(entry.geburtstag),
+        escapeCell(entry.familienzugehoerigkeit),
+        escapeCell(entry.wunsch),
+        escapeCell(entry.besonderheiten),
+        escapeCell(entry.anmeldebemerkung),
+        escapeCell(entry.status),
+      ].join(';'))
+    ].join('\n');
+  }
+
+  generateFamilienlisten() {
+    const entries = this.createCsvRows();
+    this.$csvOutput.set(this.createCsvText(entries));
   }
 }
