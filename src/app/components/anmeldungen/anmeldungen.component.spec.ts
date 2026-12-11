@@ -11,8 +11,8 @@ describe('AnmeldungenComponent', () => {
   const mockChurchtoolsService = {
     getJahre: jest.fn().mockReturnValue(of([{ id: 2024, name: '2024' }])),
     getSolawochen: jest.fn().mockReturnValue(of([
-      { id: 1, information: { dateOfFoundation: '2024-07-01T00:00:00Z' } },
-      { id: 2, information: { dateOfFoundation: null } }
+      { id: 1, name: 'Sofa Hannover', information: { dateOfFoundation: '2024-07-01T00:00:00Z' } },
+      { id: 2, name: 'JugendsoLa', information: { dateOfFoundation: null } }
     ])),
     getAnmeldungen: jest.fn().mockReturnValue(of([{ id: 100, personId: 1000, fields: [] }])),
     updateGroupMember: jest.fn().mockReturnValue(of({ fields: [{ id: 10, name: 'Wunsch 1', value: 'Test', sortKey: 1 }] }))
@@ -77,6 +77,16 @@ describe('AnmeldungenComponent', () => {
     const solaTeilnehmer = spectator.query(SolaTeilnehmerAnmeldungenComponent);
     expect(solaTeilnehmer).toBeTruthy();
     expect(solaTeilnehmer?.detailTemplate).toBeDefined();
+  });
+
+  it('should detect solawochen beginning with Sofa', () => {
+    spectator.component.onYearSelected(2024);
+
+    spectator.component.onWeekSelected(1);
+    expect(spectator.component.$isSofaWeek()).toBe(true);
+
+    spectator.component.onWeekSelected(2);
+    expect(spectator.component.$isSofaWeek()).toBe(false);
   });
 
   describe('performCentralUpdate', () => {

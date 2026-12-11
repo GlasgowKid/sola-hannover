@@ -1,18 +1,4 @@
 @if ($isFamiliensola()) {
-  <div class="d-flex justify-content-end mb-3">
-    <button
-      type="button"
-      (click)="emitUpdate()"
-      [disabled]="updateProgress() > 0 || $unsavedPayloads().length === 0"
-      class="btn btn-primary"
-    >
-      Familienpreis übertragen
-      @if (updateProgress() > 0) {
-        ({{ updateProgress() | percent }})
-      }
-    </button>
-  </div>
-
   <ng-template #preisTabelle let-row="row">
     @if (row.familienpreis) {
       <table class="mt-3">
@@ -61,7 +47,7 @@
   </ng-template>
 
   <ng-template #preisSpalte let-value="value" let-row="row">
-    <span [class.text-danger]="row.familienpreis.invalid">
+    <span [class.text-danger]="row.familienpreis.invalid || row.familienpreisAbweichend">
       {{ value | currency: 'EUR' }}
     </span>
   </ng-template>

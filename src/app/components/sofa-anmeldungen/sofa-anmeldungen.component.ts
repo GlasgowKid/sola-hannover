@@ -25,6 +25,7 @@ export interface Familienpreis {
 
 export type SofaAnmeldungViewModel = GroupMember & {
   familienpreis: Familienpreis;
+  familienpreisAbweichend: boolean;
   displayFields: Array<{ id: number; name: string; value: unknown; sortKey: number; }>;
 };
 
@@ -52,13 +53,7 @@ export class SofaAnmeldungenComponent implements OnChanges {
   readonly $unsavedPayloads = computed<MemberUpdatePayload[]>(() => {
     return this.$internalData()
       .filter(m => m.groupMemberStatus === MemberStatus.REQUESTED)
-      .filter(m => {
-        // Nur Payload erzeugen, wenn der Familienpreis sich wirklich unterscheidet
-        const existingField = m.fields.find(f => f.name.toLowerCase() === 'familienpreis');
-        const normalizedExisting = existingField?.value == null ? '' : String(existingField.value);
-        const normalizedNew = String(m.familienpreis.gesamt);
-        return normalizedExisting !== normalizedNew;
-      })
+      .filter(m => this.hasFamilienpreisAbweichung(m))
       .map(member => ({
         member,
         updates: [{ fieldName: 'familienpreis', value: member.familienpreis.gesamt }]
@@ -76,11 +71,17 @@ export class SofaAnmeldungenComponent implements OnChanges {
       return;
     }
 
-    const processed: SofaAnmeldungViewModel[] = raw.map(m => ({
-      ...m,
-      familienpreis: this.calculateFamilienpreis(m),
-      displayFields: m.fields.filter(f => !f.name.includes('Familienmitglied')),
-    }));
+    const processed: SofaAnmeldungViewModel[] = raw.map(m => {
+      const viewModel: SofaAnmeldungViewModel = {
+        ...m,
+        familienpreis: this.calculateFamilienpreis(m),
+        familienpreisAbweichend: false,
+        displayFields: m.fields.filter(f => !f.name.includes('Familienmitglied')),
+      };
+
+      viewModel.familienpreisAbweichend = this.hasFamilienpreisAbweichung(viewModel);
+      return viewModel;
+    });
 
     const isFamiliensola = processed.some(a => a.familienpreis.anzahlFamilienmitglieder > 1);
     this.$isFamiliensola.set(isFamiliensola);
@@ -155,6 +156,19 @@ export class SofaAnmeldungenComponent implements OnChanges {
       invalid,
       weitereMitglieder,
     };
+  }
+
+  private hasFamilienpreisAbweichung(member: SofaAnmeldungViewModel): boolean {
+    const existingField = member.fields.find(f => f.name.toLowerCase() === 'familienpreis');
+    const eingetragenerPreis = existingField?.value == null ? '' : String(existingField.value).trim();
+    const berechneterPreis = String(member.familienpreis.gesamt);
+
+    const eingetragenerNumerisch = eingetragenerPreis === '' ? Number.NaN : Number(eingetragenerPreis);
+    if (Number.isFinite(eingetragenerNumerisch)) {
+      return eingetragenerNumerisch !== member.familienpreis.gesamt;
+    }
+
+    return eingetragenerPreis !== berechneterPreis;
   }
 
   emitUpdate() {

@@ -79,10 +79,7 @@
           name="Nachname"
         ></ngx-datatable-column>
 
-        <ngx-datatable-column
-          prop="person.domainAttributes.firstName"
-          name="Vorname"
-        ></ngx-datatable-column>
+        <ngx-datatable-column prop="person.domainAttributes.firstName" name="Vorname"></ngx-datatable-column>
 
         <ngx-datatable-column prop="personFields.birthday" name="Geburtstag">
           <ng-template ngx-datatable-cell-template let-value="value">
@@ -97,59 +94,85 @@
         </ngx-datatable-column>
 
         @if (sofa.preisSpalte) {
-          <ngx-datatable-column prop="familienpreis.gesamt" name="Preis">
-            <ng-template ngx-datatable-cell-template let-value="value" let-row="row">
-              <ng-container
-                *ngTemplateOutlet="sofa.preisSpalte; context: { value, row }"
-              ></ng-container>
-            </ng-template>
-          </ngx-datatable-column>
+        <ngx-datatable-column prop="familienpreis.gesamt" name="Preis">
+          <ng-template ngx-datatable-cell-template let-value="value" let-row="row">
+            <ng-container *ngTemplateOutlet="sofa.preisSpalte; context: { value, row }"></ng-container>
+          </ng-template>
+        </ngx-datatable-column>
         }
 
         @if (sofa.personenSpalte) {
-          <ngx-datatable-column prop="familienpreis.anzahlFamilienmitglieder" name="Personen">
-            <ng-template ngx-datatable-cell-template let-row="row">
-              <ng-container
-                *ngTemplateOutlet="sofa.personenSpalte; context: { row }"
-              ></ng-container>
-            </ng-template>
-          </ngx-datatable-column>
+        <ngx-datatable-column prop="familienpreis.anzahlFamilienmitglieder" name="Personen">
+          <ng-template ngx-datatable-cell-template let-row="row">
+            <ng-container *ngTemplateOutlet="sofa.personenSpalte; context: { row }"></ng-container>
+          </ng-template>
+        </ngx-datatable-column>
         }
 
         @if (solaTeilnehmer.wuenscheSpalte) {
-          <ngx-datatable-column 
-            name="Wünsche" 
-            prop="id" 
-            [sortable]="true" 
-            [comparator]="solaTeilnehmer.wuenscheComparator"
-          >
-            <ng-template ngx-datatable-header-template let-column="column" let-sortFn="sortFn" let-sortDir="sortDir">
-              <ng-container
-                *ngTemplateOutlet="solaTeilnehmer.wuenscheHeader || fallbackHeader; context: { column, sortFn, sortDir }"
-              ></ng-container>
-              <ng-template #fallbackHeader let-column="column" let-sortFn="sortFn">
-                <span (click)="sortFn()" style="cursor: pointer">{{ column.name }}</span>
-              </ng-template>
+        <ngx-datatable-column name="Wünsche" prop="id" [sortable]="true" [comparator]="solaTeilnehmer.wuenscheComparator">
+          <ng-template ngx-datatable-header-template let-column="column" let-sortFn="sortFn" let-sortDir="sortDir">
+            <ng-container
+              *ngTemplateOutlet="solaTeilnehmer.wuenscheHeader || fallbackHeader; context: { column, sortFn, sortDir }"></ng-container>
+            <ng-template #fallbackHeader let-column="column" let-sortFn="sortFn">
+              <span (click)="sortFn()" style="cursor: pointer">{{ column.name }}</span>
             </ng-template>
-            <ng-template ngx-datatable-cell-template let-row="row">
-              <ng-container
-                *ngTemplateOutlet="solaTeilnehmer.wuenscheSpalte; context: { row }"
-              ></ng-container>
-            </ng-template>
-          </ngx-datatable-column>
+          </ng-template>
+          <ng-template ngx-datatable-cell-template let-row="row">
+            <ng-container *ngTemplateOutlet="solaTeilnehmer.wuenscheSpalte; context: { row }"></ng-container>
+          </ng-template>
+        </ngx-datatable-column>
         }
 
         <ngx-datatable-column prop="groupMemberStatus" name="Status">
           <ng-template ngx-datatable-cell-template let-row="row" let-value="value">
-            <span
-              [class.fw-bold]="
-                sofa.$unsavedIds().includes(row.id) || solaTeilnehmer.$unsavedIds().includes(row.id)
-              "
-              >{{ value }}</span
-            >
+            <span [class.fw-bold]="
+                          sofa.$unsavedIds().includes(row.id) ||
+                          solaTeilnehmer.$unsavedIds().includes(row.id)
+                        ">{{ value }}</span>
           </ng-template>
         </ngx-datatable-column>
       </ngx-datatable>
+    }
+  }
+
+  @if ($isSofaWeek()) {
+    <!-- Schaltflächen aus backup/SofaMod-2026-12-06 -->
+    @if ($selectedWeek()) {
+      <div class="d-flex gap-2 mb-3">
+        <button
+          type="button"
+          (click)="generateFamilienlisten()"
+          class="btn btn-secondary align-self-end"
+        >
+          Familienlisten erzeugen
+        </button>
+        @if ($anmeldungen().length > 0) {
+          <button
+            type="button"
+            (click)="sofa.emitUpdate()"
+            [disabled]="$updateProgress() > 0 || sofa.$unsavedPayloads().length === 0"
+            class="btn btn-primary align-self-end"
+          >
+            Familienpreis übertragen
+            @if ($updateProgress() > 0) {
+              ({{ $updateProgress() | percent }})
+            }
+          </button>
+        }
+      </div>
+    }
+
+    @if ($csvOutput()) {
+      <div class="csv-output-container mt-3">
+        <label class="form-label">CSV-Ausgabe</label>
+        <textarea
+          readonly
+          class="form-control"
+          rows="12"
+          [value]="$csvOutput()"
+        ></textarea>
+      </div>
     }
   }
 
